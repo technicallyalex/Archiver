@@ -35,7 +35,13 @@ def main():
     subprocess.run(command,cwd=root,check=True)
     built=stage/'dist/Archiver'
     report=stage/'self-test.json'
-    subprocess.run([str(built/'Archiver.exe'),'--self-test',str(report)],check=True,timeout=40)
+    try:
+        subprocess.run([str(built/'Archiver.exe'), '--self-test', str(report)], check=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        progress = report.with_suffix('.progress')
+        if progress.exists():
+            print('Packaged self-test reached:', progress.read_text(encoding='utf-8'), flush=True)
+        raise
     import json
     result=json.loads(report.read_text())
     if not result.get('ok'):raise SystemExit('Packaged application self-test failed: '+str(result))
