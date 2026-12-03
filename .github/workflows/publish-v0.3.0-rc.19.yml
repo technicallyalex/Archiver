@@ -1,0 +1,69 @@
+name: Publish Archiver v0.3.0-rc.19
+
+on:
+  push:
+    branches: ['codex/impeccable-release-v0.3.0-rc.19-from-rc18']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-v0.3.0-rc.19
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build and verify packages
+        shell: pwsh
+        run: |
+          python -m pip install -r packaging/requirements-build.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --target .dependencies -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build_release.py --zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          if-no-files-found: error
+          path: |
+            dist/Archiver-0.3.0-rc.19.zip
+            dist/Archiver-0.3.0-rc.19.zip.sha256
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Verify and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: v0.3.0-rc.19
+          RELEASE_NOTES: "Retains the RC18 workspace updates, improves the readability of Media Pool metrics, and gives the output preset dialog an accessible name."
+        run: |
+          set -euo pipefail
+          files=()
+          while IFS= read -r -d '' file; do
+            test -s "$file"
+            files+=("$file")
+          done < <(find packages -type f -print0 | sort -z)
+          test "${#files[@]}" -ge 2
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'Release already exists. Refusing to replace it.' >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "${files[@]}" --target "$GITHUB_SHA" --draft --prerelease --title "Archiver v0.3.0-rc.19" --notes "$RELEASE_NOTES"
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
